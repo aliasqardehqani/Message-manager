@@ -1,0 +1,84 @@
+<resources>
+    <string name="app_name">RelayPulse</string>
+    <string name="app_subtitle">Local WebSocket Telemetry Relay</string>
+
+    <!-- Connection Status -->
+    <string name="status_connected">Connected</string>
+    <string name="status_connecting">Connecting</string>
+    <string name="status_reconnecting">Reconnecting</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="status_heartbeat_badge">30s Ping</string>
+    <string name="status_buffered_count">%1$d queued</string>
+    <string name="status_retry_detail">Attempt #%1$d · retry in %2$ds</string>
+    <string name="status_service_running">Service active · FGS specialUse</string>
+    <string name="status_service_stopped">Service idle</string>
+
+    <!-- Primary Controls -->
+    <string name="action_start_service">Start Relay</string>
+    <string name="action_stop_service">Stop Relay</string>
+    <string name="action_reconnect_apply">Reconnect Now</string>
+
+    <!-- Endpoint & Auth Section -->
+    <string name="section_endpoint_title">WebSocket Endpoint</string>
+    <string name="label_ws_url">Server WebSocket URL</string>
+    <string name="placeholder_ws_url">ws://192.168.1.100:8765/ws/mobile</string>
+    <string name="label_auth_token">Bearer Auth Token</string>
+    <string name="placeholder_auth_token">Optional secret token</string>
+    <string name="helper_auth_header">Sent as Authorization: Bearer &lt;token&gt;</string>
+    <string name="error_invalid_ws_url">Enter a valid ws:// or wss:// URL</string>
+    <string name="cd_toggle_token_visibility">Toggle auth token visibility</string>
+
+    <!-- HyperOS & System Readiness -->
+    <string name="section_system_title">HyperOS &amp; Permissions</string>
+    <string name="action_notification_settings">Notification Settings</string>
+    <string name="action_battery_optimization">Battery Optimization</string>
+    <string name="hint_hyperos_battery">Set Battery Saver to No restrictions on HyperOS 2.0 to prevent background kills.</string>
+    <string name="banner_notification_permission_denied">Notification permission is needed so Android 15 keeps the foreground relay service visible and active.</string>
+    <string name="action_grant_notification_permission">Allow Notifications</string>
+    <string name="badge_share_receiver_ready">Share Sheet Receiver Ready</string>
+
+    <!-- Filter Section -->
+    <string name="section_filter_title">Alert Filtering</string>
+    <string name="toggle_forward_all_label">Forward all non-ongoing alerts</string>
+    <string name="toggle_forward_all_desc">Disabling restricts forwarding to selected app tags below.</string>
+    <string name="toggle_auto_forward_shared">Auto-forward incoming Share Sheet items</string>
+    <string name="label_custom_app_tag">Add custom app tag</string>
+    <string name="placeholder_custom_app_tag">e.g. Discord, Slack</string>
+    <string name="action_add_tag">Add</string>
+
+    <!-- Quick-Forward / Share Intake -->
+    <string name="section_dispatch_title">Quick Forward &amp; Share Intake</string>
+    <string name="dispatch_subtitle">Share text from SMS, Telegram, or WhatsApp to RelayPulse, or send directly below.</string>
+    <string name="label_source_app">Source App</string>
+    <string name="label_sender">Sender / Title</string>
+    <string name="placeholder_sender">e.g. Alex, Bank Alert</string>
+    <string name="label_message_body">Message Body</string>
+    <string name="placeholder_message_body">Paste or type message to relay...</string>
+    <string name="action_forward_now">Forward JSON Payload</string>
+    <string name="action_post_local_alert">Send &amp; Post Local Alert</string>
+    <string name="error_empty_message">Message body cannot be empty.</string>
+    <string name="feedback_forwarded_sent">Payload transmitted to WebSocket server.</string>
+    <string name="feedback_forwarded_buffered">Socket offline · payload queued in memory.</string>
+    <string name="feedback_forwarded_filtered">Skipped by active source app filter.</string>
+    <string name="feedback_shared_captured">Captured shared text from %1$s.</string>
+
+    <!-- Recent Log -->
+    <string name="section_log_title">Recent Telemetry Log</string>
+    <string name="log_limit_badge">Last 5</string>
+    <string name="action_clear_log">Clear</string>
+    <string name="empty_log_title">No messages relayed yet</string>
+    <string name="empty_log_subtitle">Start the relay service and share a message from WhatsApp, Telegram, or SMS—or send a test payload above.</string>
+    <string name="status_badge_sent">SENT</string>
+    <string name="status_badge_buffered">QUEUED</string>
+    <string name="status_badge_filtered">FILTERED</string>
+    <string name="cd_expand_json">Toggle raw JSON payload</string>
+
+    <!-- Foreground Service Notification -->
+    <string name="fgs_channel_name">WebSocket Relay Service</string>
+    <string name="fgs_channel_desc">Keeps the local WebSocket message forwarder active on Android 15 and HyperOS.</string>
+    <string name="local_alert_channel_name">Relayed Message Confirmations</string>
+    <string name="local_alert_channel_desc">Optional local notifications posted when you dispatch a message in-app.</string>
+    <string name="fgs_notif_title">RelayPulse Active</string>
+    <string name="fgs_notif_stop_action">Stop</string>
+    <string name="fgs_special_use_subtype">Maintains a persistent local-network WebSocket connection to forward user-shared messages in real time to a desktop server.</string>
+</resources>

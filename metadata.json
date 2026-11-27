@@ -1,0 +1,6 @@
+{
+  "name": "RelayPulse",
+  "description": "Real-time Android 15 local WebSocket message forwarder with a dark telemetry console for HyperOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
