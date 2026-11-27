@@ -33,7 +33,10 @@ except ImportError:
     print("Missing dependency 'websockets'. Run: pip install -r requirements.txt")
     sys.exit(1)
 
-APP_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(sys.executable).resolve().parent
+else:
+    APP_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = APP_DIR / "config.json"
 LOG_JSONL_PATH = APP_DIR / "received_messages.jsonl"
 UDP_BEACON_PORT = 8766
