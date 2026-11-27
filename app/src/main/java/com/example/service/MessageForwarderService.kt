@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -21,24 +22,38 @@ import com.example.R
 import com.example.data.ConnectionStatus
 import com.example.data.ForwarderPreferences
 import com.example.data.ForwardedPayload
+import com.example.data.PipelineInfo
+import com.example.data.PipelineState
 import com.example.data.RelayStateHub
+import com.example.data.WindowsControlCommand
 import com.example.network.WebSocketManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
 
 /**
  * Android 15 (API 35+) compliant Foreground Service using foregroundServiceType="specialUse"
- * to keep the OkHttp WebSocket relay alive on HyperOS 2.0.
+ * to keep the OkHttp WebSocket relay alive on HyperOS 2.0 and automatically start the
+ * streaming pipeline whenever the Windows companion app launches.
  */
 class MessageForwarderService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var webSocketManager: WebSocketManager
     private lateinit var preferences: ForwarderPreferences
+
+    private var udpBeaconJob: Job? = null
+    @Volatile
+    private var udpSocket: DatagramSocket? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -54,6 +69,9 @@ class MessageForwarderService : Service() {
             },
             onQueuedMessageFlushed = { entryId ->
                 RelayStateHub.markEntrySent(entryId)
+            },
+            onTextMessageReceived = { rawText ->
+                handleIncomingWindowsCommand(rawText)
             }
         )
 
@@ -64,12 +82,13 @@ class MessageForwarderService : Service() {
         serviceScope.launch {
             combine(
                 RelayStateHub.connectionStatus,
-                RelayStateHub.bufferedCount
-            ) { status, buffered ->
-                status to buffered
-            }.collect { (status, buffered) ->
+                RelayStateHub.bufferedCount,
+                RelayStateHub.pipelineInfo
+            ) { status, buffered, pipeline ->
+                Triple(status, buffered, pipeline)
+            }.collect { (status, buffered, pipeline) ->
                 if (RelayStateHub.isServiceRunning.value) {
-                    updateForegroundNotification(status, buffered)
+                    updateForegroundNotification(status, buffered, pipeline)
                 }
             }
         }
@@ -87,9 +106,14 @@ class MessageForwarderService : Service() {
                 val url = intent?.getStringExtra(EXTRA_URL) ?: savedConfig.serverUrl
                 val token = intent?.getStringExtra(EXTRA_TOKEN) ?: savedConfig.authToken
 
-                promoteToForeground(ConnectionStatus.Connecting, RelayStateHub.bufferedCount.value)
+                promoteToForeground(
+                    status = ConnectionStatus.Connecting,
+                    bufferedCount = RelayStateHub.bufferedCount.value,
+                    pipeline = RelayStateHub.pipelineInfo.value
+                )
                 RelayStateHub.updateServiceRunning(true)
                 webSocketManager.connect(url, token)
+                startWindowsStartupBeaconListener()
                 return START_STICKY
             }
 
@@ -100,6 +124,7 @@ class MessageForwarderService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopWindowsStartupBeaconListener()
         RelayStateHub.attachSender(null)
         RelayStateHub.updateServiceRunning(false)
         webSocketManager.release()
@@ -107,15 +132,103 @@ class MessageForwarderService : Service() {
         super.onDestroy()
     }
 
+    private fun handleIncomingWindowsCommand(rawText: String) {
+        when (val cmd = WindowsControlCommand.parse(rawText)) {
+            is WindowsControlCommand.StartPipeline -> {
+                RelayStateHub.updatePipeline(PipelineState.ACTIVE, cmd.host)
+                webSocketManager.setPipelinePaused(false)
+                val ack = JSONObject().apply {
+                    put("type", "ack")
+                    put("action", "PIPELINE_STARTED")
+                    put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    put("timestamp", System.currentTimeMillis())
+                }.toString()
+                webSocketManager.sendControlFrame(ack)
+            }
+
+            is WindowsControlCommand.StopPipeline -> {
+                RelayStateHub.updatePipeline(PipelineState.WAITING_FOR_WINDOWS, cmd.host)
+                webSocketManager.setPipelinePaused(true)
+                val ack = JSONObject().apply {
+                    put("type", "ack")
+                    put("action", "PIPELINE_STOPPED")
+                    put("device", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    put("timestamp", System.currentTimeMillis())
+                }.toString()
+                webSocketManager.sendControlFrame(ack)
+            }
+
+            is WindowsControlCommand.Ping -> {
+                val pong = JSONObject().apply {
+                    put("type", "ack")
+                    put("action", "PONG")
+                    put("timestamp", System.currentTimeMillis())
+                }.toString()
+                webSocketManager.sendControlFrame(pong)
+            }
+
+            null -> Unit
+        }
+    }
+
+    /**
+     * Listens on local UDP port 8766 for startup wake beacons sent when the Windows
+     * companion app starts, immediately waking WebSocketManager from reconnect backoff.
+     */
+    private fun startWindowsStartupBeaconListener() {
+        if (udpBeaconJob?.isActive == true) return
+        udpBeaconJob = serviceScope.launch(Dispatchers.IO) {
+            try {
+                val socket = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    bind(InetSocketAddress(WINDOWS_BEACON_UDP_PORT))
+                }
+                udpSocket = socket
+                val buffer = ByteArray(1024)
+                while (isActive && !socket.isClosed) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    socket.receive(packet)
+                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                    val cmd = WindowsControlCommand.parse(text)
+                    if (cmd is WindowsControlCommand.StartPipeline) {
+                        Log.i(TAG, "Received Windows startup beacon from ${packet.address.hostAddress}")
+                        webSocketManager.triggerImmediateReconnect()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "UDP beacon listener stopped: ${e.message}")
+            } finally {
+                udpSocket?.close()
+                udpSocket = null
+            }
+        }
+    }
+
+    private fun stopWindowsStartupBeaconListener() {
+        udpBeaconJob?.cancel()
+        udpBeaconJob = null
+        try {
+            udpSocket?.close()
+        } catch (_: Exception) {
+        }
+        udpSocket = null
+    }
+
     private fun stopRelayService() {
+        stopWindowsStartupBeaconListener()
         RelayStateHub.updateServiceRunning(false)
         webSocketManager.disconnect("Stopped by user")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun promoteToForeground(status: ConnectionStatus, bufferedCount: Int) {
-        val notification = buildServiceNotification(status, bufferedCount)
+    private fun promoteToForeground(
+        status: ConnectionStatus,
+        bufferedCount: Int,
+        pipeline: PipelineInfo
+    ) {
+        val notification = buildServiceNotification(status, bufferedCount, pipeline)
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
@@ -124,12 +237,23 @@ class MessageForwarderService : Service() {
         ServiceCompat.startForeground(this, FOREGROUND_NOTIFICATION_ID, notification, serviceType)
     }
 
-    private fun updateForegroundNotification(status: ConnectionStatus, bufferedCount: Int) {
+    private fun updateForegroundNotification(
+        status: ConnectionStatus,
+        bufferedCount: Int,
+        pipeline: PipelineInfo
+    ) {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(FOREGROUND_NOTIFICATION_ID, buildServiceNotification(status, bufferedCount))
+        manager.notify(
+            FOREGROUND_NOTIFICATION_ID,
+            buildServiceNotification(status, bufferedCount, pipeline)
+        )
     }
 
-    private fun buildServiceNotification(status: ConnectionStatus, bufferedCount: Int): Notification {
+    private fun buildServiceNotification(
+        status: ConnectionStatus,
+        bufferedCount: Int,
+        pipeline: PipelineInfo
+    ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -152,17 +276,19 @@ class MessageForwarderService : Service() {
 
         val statusText = when (status) {
             is ConnectionStatus.Connected -> {
-                if (bufferedCount > 0) {
-                    "Connected · 30s ping · $bufferedCount queued"
+                val pipeLabel = if (pipeline.state == PipelineState.ACTIVE) {
+                    val host = pipeline.windowsHost?.let { " ($it)" } ?: ""
+                    "Pipeline active$host"
                 } else {
-                    "Connected · 30s ping heartbeat active"
+                    "Connected · Waiting for Windows start"
                 }
+                if (bufferedCount > 0) "$pipeLabel · $bufferedCount queued" else pipeLabel
             }
 
-            is ConnectionStatus.Connecting -> "Connecting to WebSocket server..."
+            is ConnectionStatus.Connecting -> "Connecting to Windows WebSocket server..."
             is ConnectionStatus.Reconnecting -> {
                 val queueSuffix = if (bufferedCount > 0) " · $bufferedCount queued" else ""
-                "Reconnecting (#${status.attempt} in ${status.nextRetrySeconds}s)$queueSuffix"
+                "Waiting for Windows (#${status.attempt} in ${status.nextRetrySeconds}s)$queueSuffix"
             }
 
             is ConnectionStatus.Disconnected -> {
@@ -188,6 +314,9 @@ class MessageForwarderService : Service() {
     }
 
     companion object {
+        private const val TAG = "MessageForwarderSvc"
+        const val WINDOWS_BEACON_UDP_PORT = 8766
+
         const val ACTION_START = "com.example.action.START_RELAY"
         const val ACTION_STOP = "com.example.action.STOP_RELAY"
         const val ACTION_RECONNECT = "com.example.action.RECONNECT_RELAY"

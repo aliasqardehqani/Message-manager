@@ -81,3 +81,39 @@ enum class DispatchOutcome {
     IGNORED_EMPTY,
     IGNORED_SELF_OR_ONGOING
 }
+
+enum class PipelineState {
+    IDLE,
+    WAITING_FOR_WINDOWS,
+    ACTIVE
+}
+
+data class PipelineInfo(
+    val state: PipelineState = PipelineState.IDLE,
+    val windowsHost: String? = null,
+    val lastCommandTimeMs: Long? = null
+)
+
+sealed interface WindowsControlCommand {
+    data class StartPipeline(val host: String?) : WindowsControlCommand
+    data class StopPipeline(val host: String?) : WindowsControlCommand
+    data object Ping : WindowsControlCommand
+
+    companion object {
+        fun parse(rawJson: String): WindowsControlCommand? {
+            return try {
+                val obj = JSONObject(rawJson)
+                val action = obj.optString("action", "").uppercase()
+                val host = obj.optString("host", "").takeIf { it.isNotBlank() }
+                when (action) {
+                    "START_PIPELINE", "START" -> StartPipeline(host)
+                    "STOP_PIPELINE", "STOP" -> StopPipeline(host)
+                    "PING" -> Ping
+                    else -> null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}

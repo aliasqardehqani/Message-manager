@@ -12,6 +12,7 @@ import com.example.data.DispatchOutcome
 import com.example.data.ForwarderConfig
 import com.example.data.ForwarderPreferences
 import com.example.data.ForwardedPayload
+import com.example.data.PipelineInfo
 import com.example.data.RelayStateHub
 import com.example.data.TelemetryLogEntry
 import com.example.network.WebSocketManager
@@ -32,6 +33,7 @@ data class ConsoleUiState(
     val config: ForwarderConfig = ForwarderConfig(),
     val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected(),
     val isServiceRunning: Boolean = false,
+    val pipelineInfo: PipelineInfo = PipelineInfo(),
     val bufferedCount: Int = 0,
     val recentLogs: List<TelemetryLogEntry> = emptyList(),
     val isUrlValid: Boolean = true,
@@ -62,12 +64,13 @@ class ForwarderViewModel(application: Application) : AndroidViewModel(applicatio
         _localState,
         RelayStateHub.connectionStatus,
         RelayStateHub.isServiceRunning,
-        RelayStateHub.bufferedCount,
-        RelayStateHub.recentLogs
-    ) { local, status, running, buffered, logs ->
+        RelayStateHub.pipelineInfo,
+        combine(RelayStateHub.bufferedCount, RelayStateHub.recentLogs) { b, l -> b to l }
+    ) { local, status, running, pipeline, (buffered, logs) ->
         local.copy(
             connectionStatus = status,
             isServiceRunning = running,
+            pipelineInfo = pipeline,
             bufferedCount = buffered,
             recentLogs = logs
         )

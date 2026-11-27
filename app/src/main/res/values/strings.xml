@@ -12,6 +12,10 @@
     <string name="status_retry_detail">Attempt #%1$d · retry in %2$ds</string>
     <string name="status_service_running">Service active · FGS specialUse</string>
     <string name="status_service_stopped">Service idle</string>
+    <string name="pipeline_active_host">Windows Pipeline Active · %1$s</string>
+    <string name="pipeline_active_generic">Windows Pipeline Active</string>
+    <string name="pipeline_waiting">Waiting for Windows app start…</string>
+    <string name="pipeline_idle">Pipeline standby</string>
 
     <!-- Primary Controls -->
     <string name="action_start_service">Start Relay</string>

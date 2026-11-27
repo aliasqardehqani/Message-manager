@@ -98,6 +98,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ConnectionStatus
 import com.example.data.DeliveryState
+import com.example.data.PipelineInfo
+import com.example.data.PipelineState
 import com.example.data.TelemetryLogEntry
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoCodeStyle
@@ -109,6 +111,7 @@ import java.util.Locale
 fun TelemetryStatusHeader(
     status: ConnectionStatus,
     isServiceRunning: Boolean,
+    pipelineInfo: PipelineInfo,
     bufferedCount: Int,
     onToggleService: () -> Unit,
     modifier: Modifier = Modifier
@@ -243,6 +246,58 @@ fun TelemetryStatusHeader(
                         colorScheme.onSurfaceVariant
                     }
                 )
+            }
+
+            val (pipelineLabel, pipelineBg, pipelineFg) = when (pipelineInfo.state) {
+                PipelineState.ACTIVE -> Triple(
+                    if (!pipelineInfo.windowsHost.isNullOrBlank()) {
+                        stringResource(R.string.pipeline_active_host, pipelineInfo.windowsHost)
+                    } else {
+                        stringResource(R.string.pipeline_active_generic)
+                    },
+                    colorScheme.primaryContainer,
+                    colorScheme.onPrimaryContainer
+                )
+
+                PipelineState.WAITING_FOR_WINDOWS -> Triple(
+                    stringResource(R.string.pipeline_waiting),
+                    colorScheme.secondaryContainer,
+                    colorScheme.onSecondaryContainer
+                )
+
+                PipelineState.IDLE -> Triple(
+                    stringResource(R.string.pipeline_idle),
+                    colorScheme.surfaceVariant,
+                    colorScheme.onSurfaceVariant
+                )
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("windows_pipeline_banner"),
+                shape = MaterialTheme.shapes.small,
+                color = pipelineBg.copy(alpha = 0.72f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Hub,
+                        contentDescription = null,
+                        tint = pipelineFg,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = pipelineLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = pipelineFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Row(

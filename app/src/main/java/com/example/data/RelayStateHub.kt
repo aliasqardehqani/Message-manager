@@ -8,7 +8,7 @@ import java.util.UUID
 
 /**
  * Shared in-process state bus synchronizing the Foreground Service, WebSocketManager,
- * and Compose UI with thread-safe StateFlows.
+ * Windows Pipeline state, and Compose UI with thread-safe StateFlows.
  */
 object RelayStateHub {
 
@@ -19,6 +19,9 @@ object RelayStateHub {
 
     private val _isServiceRunning = MutableStateFlow(false)
     val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
+
+    private val _pipelineInfo = MutableStateFlow(PipelineInfo())
+    val pipelineInfo: StateFlow<PipelineInfo> = _pipelineInfo.asStateFlow()
 
     private val _bufferedCount = MutableStateFlow(0)
     val bufferedCount: StateFlow<Int> = _bufferedCount.asStateFlow()
@@ -35,13 +38,31 @@ object RelayStateHub {
 
     fun updateConnectionStatus(status: ConnectionStatus) {
         _connectionStatus.value = status
+        if (status is ConnectionStatus.Disconnected || status is ConnectionStatus.Reconnecting) {
+            if (_isServiceRunning.value) {
+                _pipelineInfo.update {
+                    it.copy(state = PipelineState.WAITING_FOR_WINDOWS)
+                }
+            }
+        }
     }
 
     fun updateServiceRunning(running: Boolean) {
         _isServiceRunning.value = running
         if (!running) {
             _bufferedCount.value = 0
+            _pipelineInfo.value = PipelineInfo(state = PipelineState.IDLE)
+        } else if (_pipelineInfo.value.state == PipelineState.IDLE) {
+            _pipelineInfo.value = PipelineInfo(state = PipelineState.WAITING_FOR_WINDOWS)
         }
+    }
+
+    fun updatePipeline(state: PipelineState, windowsHost: String? = null) {
+        _pipelineInfo.value = PipelineInfo(
+            state = state,
+            windowsHost = windowsHost ?: _pipelineInfo.value.windowsHost,
+            lastCommandTimeMs = System.currentTimeMillis()
+        )
     }
 
     fun updateBufferedCount(count: Int) {

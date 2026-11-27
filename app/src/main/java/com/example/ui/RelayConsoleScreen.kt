@@ -142,6 +142,7 @@ fun RelayConsoleScreen(
                                 TelemetryStatusHeader(
                                     status = uiState.connectionStatus,
                                     isServiceRunning = uiState.isServiceRunning,
+                                    pipelineInfo = uiState.pipelineInfo,
                                     bufferedCount = uiState.bufferedCount,
                                     onToggleService = handleStartOrStop
                                 )
@@ -211,6 +212,7 @@ fun RelayConsoleScreen(
                         TelemetryStatusHeader(
                             status = uiState.connectionStatus,
                             isServiceRunning = uiState.isServiceRunning,
+                            pipelineInfo = uiState.pipelineInfo,
                             bufferedCount = uiState.bufferedCount,
                             onToggleService = handleStartOrStop
                         )
