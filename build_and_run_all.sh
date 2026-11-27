@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # RelayPulse All-in-One Builder & Launcher (Windows Git Bash / Bash)
-# - Auto-downloads Gradle 9.3.1 into .tools/ if gradlew or gradle is missing
-# - Auto-detects JAVA_HOME (Android Studio JBR / JDK) & Android SDK
+# - Auto-downloads portable JDK 21, Gradle 9.3.1, and Android SDK if missing
 # - Builds installable Android APK  -> dist/RelayPulse-Android.apk
 # - Builds standalone Windows EXE   -> dist/RelayPulse-Windows.exe
 # - Installs & launches Android app if a device is connected via ADB
@@ -17,19 +16,14 @@ cd "$PROJECT_ROOT"
 DIST_DIR="$PROJECT_ROOT/dist"
 TOOLS_DIR="$PROJECT_ROOT/.tools"
 WIN_DIR="$PROJECT_ROOT/windows-companion"
-APK_SOURCE="$PROJECT_ROOT/app/build/outputs/apk/debug/app-debug.apk"
 APK_OUT="$DIST_DIR/RelayPulse-Android.apk"
 EXE_OUT="$DIST_DIR/RelayPulse-Windows.exe"
 APP_PACKAGE="com.aistudio.relaypulse.vkmxqr"
 
-GRADLE_VERSION="9.3.1"
-GRADLE_URL="https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
-LOCAL_GRADLE_HOME="$TOOLS_DIR/gradle-${GRADLE_VERSION}"
-
 ANDROID_BUILT=0
 WINDOWS_BUILT=0
 
-mkdir -p "$DIST_DIR" "$TOOLS_DIR"
+mkdir -p "$DIST_DIR"
 
 echo "============================================================"
 echo "  RelayPulse - Build & Run (Android APK + Windows EXE)"
@@ -38,9 +32,6 @@ echo "Project root : $PROJECT_ROOT"
 echo "Output folder: $DIST_DIR"
 echo ""
 
-# ------------------------------------------------------------------------------
-# 1. Detect Python
-# ------------------------------------------------------------------------------
 if command -v python >/dev/null 2>&1; then
     PYTHON_BIN="python"
 elif command -v python3 >/dev/null 2>&1; then
@@ -51,85 +42,17 @@ else
     exit 1
 fi
 
-# ------------------------------------------------------------------------------
-# 2. Auto-detect JAVA_HOME & Android SDK
-# ------------------------------------------------------------------------------
-if [ -z "${JAVA_HOME:-}" ] || [ ! -d "${JAVA_HOME:-}/bin" ]; then
-    for candidate in \
-        "/c/Program Files/Android/Android Studio/jbr" \
-        "${LOCALAPPDATA:-}/Programs/Android Studio/jbr" \
-        "/c/Program Files/Android/Android Studio/jre" \
-        /c/Program\ Files/Java/jdk-* \
-        /c/Program\ Files/Eclipse\ Adoptium/jdk-* \
-        /c/Program\ Files/Microsoft/jdk-*; do
-        if [ -d "$candidate/bin" ]; then
-            export JAVA_HOME="$candidate"
-            export PATH="$JAVA_HOME/bin:$PATH"
-            echo "[INFO] Auto-detected JAVA_HOME: $JAVA_HOME"
-            break
-        fi
-    done
-fi
-
-if [ -z "${ANDROID_SDK_ROOT:-}" ] && [ -z "${ANDROID_HOME:-}" ]; then
-    if [ -n "${LOCALAPPDATA:-}" ] && [ -d "$LOCALAPPDATA/Android/Sdk" ]; then
-        export ANDROID_SDK_ROOT="$LOCALAPPDATA/Android/Sdk"
-        export ANDROID_HOME="$ANDROID_SDK_ROOT"
-        echo "[INFO] Auto-detected Android SDK: $ANDROID_SDK_ROOT"
+# 1. Build Android APK via portable bootstrapper
+echo "[1/4] Building Android APK (auto-installing portable JDK / Gradle / SDK if needed)..."
+if "$PYTHON_BIN" "$PROJECT_ROOT/scripts/bootstrap_android_tools.py"; then
+    if [ -f "$APK_OUT" ]; then
+        ANDROID_BUILT=1
     fi
-fi
-
-if [ ! -f "$PROJECT_ROOT/debug.keystore" ] && [ -f "$PROJECT_ROOT/debug.keystore.base64" ]; then
-    echo "[INFO] Decoding debug.keystore from debug.keystore.base64..."
-    "$PYTHON_BIN" -c "import base64, pathlib; pathlib.Path('debug.keystore').write_bytes(base64.b64decode(pathlib.Path('debug.keystore.base64').read_text().strip()))"
-fi
-
-# ------------------------------------------------------------------------------
-# 3. Build Android APK (auto-downloads Gradle 9.3.1 if needed)
-# ------------------------------------------------------------------------------
-echo ""
-echo "[1/4] Building Android APK..."
-
-if ! command -v java >/dev/null 2>&1; then
-    echo "[WARN] Java JDK 17+ was not found. Install Android Studio or JDK 21 (https://adoptium.net/)."
-    echo "       Skipping Android APK build and continuing to Windows EXE..."
 else
-    GRADLE_CMD=""
-    if [ -x "$PROJECT_ROOT/gradlew" ]; then
-        GRADLE_CMD="$PROJECT_ROOT/gradlew"
-    elif [ -f "$PROJECT_ROOT/gradlew.bat" ]; then
-        GRADLE_CMD="$PROJECT_ROOT/gradlew.bat"
-    elif command -v gradle >/dev/null 2>&1; then
-        GRADLE_CMD="gradle"
-    elif [ -f "$LOCAL_GRADLE_HOME/bin/gradle" ]; then
-        GRADLE_CMD="$LOCAL_GRADLE_HOME/bin/gradle"
-        echo "[INFO] Using cached local Gradle $GRADLE_VERSION."
-    else
-        echo "[INFO] Gradle not found on PATH. Downloading Gradle $GRADLE_VERSION into .tools/ ..."
-        "$PYTHON_BIN" -c "import urllib.request, zipfile, pathlib, sys; url, out_zip, dst = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]); print('  Downloading:', url); urllib.request.urlretrieve(url, out_zip); print('  Extracting...'); zipfile.ZipFile(out_zip).extractall(dst); out_zip.unlink(missing_ok=True); print('  Done.')" \
-            "$GRADLE_URL" "$TOOLS_DIR/gradle-${GRADLE_VERSION}-bin.zip" "$TOOLS_DIR"
-        chmod +x "$LOCAL_GRADLE_HOME/bin/gradle" 2>/dev/null || true
-        if [ -f "$LOCAL_GRADLE_HOME/bin/gradle" ]; then
-            GRADLE_CMD="$LOCAL_GRADLE_HOME/bin/gradle"
-        fi
-    fi
-
-    if [ -n "$GRADLE_CMD" ]; then
-        if "$GRADLE_CMD" :app:assembleDebug; then
-            if [ -f "$APK_SOURCE" ]; then
-                cp -f "$APK_SOURCE" "$APK_OUT"
-                ANDROID_BUILT=1
-                echo "[OK] Android APK ready: $APK_OUT"
-            fi
-        else
-            echo "[WARN] Android APK build failed. Continuing to build Windows EXE..."
-        fi
-    fi
+    echo "[WARN] Android APK build did not succeed. Continuing to Windows EXE..."
 fi
 
-# ------------------------------------------------------------------------------
-# 4. Build Standalone Windows EXE (PyInstaller)
-# ------------------------------------------------------------------------------
+# 2. Build Standalone Windows EXE (PyInstaller)
 echo ""
 echo "[2/4] Building standalone Windows EXE..."
 VENV_DIR="$WIN_DIR/.venv"
@@ -160,19 +83,19 @@ fi
 WINDOWS_BUILT=1
 echo "[OK] Windows EXE ready: $EXE_OUT"
 
-# ------------------------------------------------------------------------------
-# 5. Optional: Auto-Install & Launch Android APK via ADB (if phone connected)
-# ------------------------------------------------------------------------------
+# 3. Optional: Auto-Install & Launch Android APK via ADB
 echo ""
 echo "[3/4] Checking for connected Android device via ADB..."
 if [ "$ANDROID_BUILT" -eq 1 ]; then
     ADB_BIN=""
     if command -v adb >/dev/null 2>&1; then
         ADB_BIN="adb"
-    elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "$ANDROID_SDK_ROOT/platform-tools/adb.exe" ]; then
-        ADB_BIN="$ANDROID_SDK_ROOT/platform-tools/adb.exe"
-    elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "$ANDROID_SDK_ROOT/platform-tools/adb" ]; then
-        ADB_BIN="$ANDROID_SDK_ROOT/platform-tools/adb"
+    elif [ -x "$TOOLS_DIR/android-sdk/platform-tools/adb.exe" ]; then
+        ADB_BIN="$TOOLS_DIR/android-sdk/platform-tools/adb.exe"
+    elif [ -x "$TOOLS_DIR/android-sdk/platform-tools/adb" ]; then
+        ADB_BIN="$TOOLS_DIR/android-sdk/platform-tools/adb"
+    elif [ -n "${LOCALAPPDATA:-}" ] && [ -x "$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe" ]; then
+        ADB_BIN="$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe"
     fi
 
     if [ -n "$ADB_BIN" ]; then
@@ -187,15 +110,13 @@ if [ "$ANDROID_BUILT" -eq 1 ]; then
             echo "[INFO] No USB Android device detected. Copy $APK_OUT to your phone and tap to install."
         fi
     else
-        echo "[INFO] ADB not found. Copy $APK_OUT to your phone and tap to install."
+        echo "[INFO] Copy $APK_OUT to your phone and tap to install."
     fi
 else
     echo "[INFO] Skipping ADB install because Android APK was not built."
 fi
 
-# ------------------------------------------------------------------------------
-# 6. Launch Windows Companion App
-# ------------------------------------------------------------------------------
+# 4. Launch Windows Companion App
 echo ""
 echo "[4/4] Starting RelayPulse Windows app..."
 if [ -f "$EXE_OUT" ]; then
@@ -212,7 +133,7 @@ echo "  BUILD SUMMARY (Output folder: $DIST_DIR)"
 if [ "$ANDROID_BUILT" -eq 1 ]; then
     echo "    [OK]   Android APK : $APK_OUT"
 else
-    echo "    [SKIP] Android APK : Not built (check JDK / Android SDK messages above)"
+    echo "    [SKIP] Android APK : Not built (see error log above)"
 fi
 if [ "$WINDOWS_BUILT" -eq 1 ]; then
     echo "    [OK]   Windows EXE : $EXE_OUT"
