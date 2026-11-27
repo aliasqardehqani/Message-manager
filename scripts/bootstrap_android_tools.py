@@ -224,6 +224,18 @@ def ensure_gradle() -> Path:
 
 def find_existing_android_sdk() -> Optional[Path]:
     candidates: list[Path] = []
+
+    local_props = PROJECT_ROOT / "local.properties"
+    if local_props.is_file():
+        try:
+            for line in local_props.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.strip().startswith("sdk.dir="):
+                    raw_dir = line.split("=", 1)[1].strip().replace(r"\:", ":").replace(r"\\", "\\")
+                    if raw_dir:
+                        candidates.append(Path(raw_dir))
+        except Exception:
+            pass
+
     for var in ("ANDROID_SDK_ROOT", "ANDROID_HOME"):
         val = os.environ.get(var)
         if val:
@@ -233,7 +245,9 @@ def find_existing_android_sdk() -> Optional[Path]:
         local_app = os.environ.get("LOCALAPPDATA")
         if local_app:
             candidates.append(Path(local_app) / "Android" / "Sdk")
-        candidates.append(Path(r"C:\Android\Sdk"))
+        for drive in ("C", "D", "E"):
+            candidates.append(Path(f"{drive}:\\Android\\Sdk"))
+            candidates.append(Path(f"{drive}:\\Sdk"))
 
     candidates.append(TOOLS_DIR / "android-sdk")
 
@@ -278,7 +292,7 @@ def accept_android_sdk_licenses(sdk_root: Path, env: dict[str, str]) -> None:
 def resolve_cmdline_tools_urls() -> list[str]:
     """Dynamically discovers the latest Android Command-Line Tools URLs from Google."""
     os_tag = "win" if IS_WINDOWS else "linux"
-    pattern = re.compile(rf"commandlinetools-{os_tag}-(\d+)_latest\.zip")
+    pattern = re.compile(rf"commandlinetools-{os_tag}-(\d+)(?:_latest)?\.zip")
     discovered_builds: list[int] = []
 
     for source_url in (ANDROID_REPO_XML_URL, ANDROID_STUDIO_PAGE_URL):
@@ -316,25 +330,37 @@ def ensure_android_sdk(env: dict[str, str]) -> Path:
     sdk_root = TOOLS_DIR / "android-sdk"
     zip_path = TOOLS_DIR / "cmdline-tools.zip"
 
-    urls = resolve_cmdline_tools_urls()
-    last_err: Optional[Exception] = None
-    for url in urls:
-        try:
-            download_file(url, zip_path, "Android SDK Command-Line Tools")
-            last_err = None
-            break
-        except Exception as exc:
-            print(f"[WARN] Could not download {url}: {exc}")
-            last_err = exc
+    # Support manual offline drop-in: .tools/commandlinetools-*.zip
+    manual_zips = sorted(TOOLS_DIR.glob("commandlinetools*.zip"), reverse=True)
+    if manual_zips:
+        zip_path = manual_zips[0]
+        print(f"[OK] Using local archive: {zip_path}")
+    else:
+        urls = resolve_cmdline_tools_urls()
+        last_err: Optional[Exception] = None
+        for url in urls:
+            try:
+                download_file(url, zip_path, "Android SDK Command-Line Tools")
+                last_err = None
+                break
+            except Exception as exc:
+                print(f"[WARN] Could not download {url}: {exc}")
+                last_err = exc
 
-    if last_err is not None or not zip_path.is_file():
-        raise RuntimeError(f"Unable to download Android SDK Command-Line Tools: {last_err}")
+        if last_err is not None or not zip_path.is_file():
+            raise RuntimeError(
+                "dl.google.com returned HTTP 404/403 (often caused by regional geo-restrictions). "
+                "Turn on a VPN/proxy (or set HTTPS_PROXY) and re-run, OR drop a downloaded "
+                "commandlinetools-win-*.zip into .tools\\, OR download the pre-built APK directly "
+                "from Google AI Studio."
+            )
 
     temp_extract = TOOLS_DIR / "_cmdline_tmp"
     if temp_extract.exists():
         shutil.rmtree(temp_extract)
     extract_zip(zip_path, temp_extract)
-    zip_path.unlink(missing_ok=True)
+    if zip_path.name == "cmdline-tools.zip":
+        zip_path.unlink(missing_ok=True)
 
     # Locate the extracted folder containing bin/sdkmanager(.bat)
     sdkmanager_name = "sdkmanager.bat" if IS_WINDOWS else "sdkmanager"
