@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -35,12 +36,9 @@ JDK_WIN_URL = (
 JDK_LINUX_URL = (
     "https://api.adoptium.net/v3/binary/latest/21/ga/linux/x64/jdk/hotspot/normal/eclipse"
 )
-CMDLINE_TOOLS_WIN_URL = (
-    "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip"
-)
-CMDLINE_TOOLS_LINUX_URL = (
-    "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-)
+ANDROID_REPO_XML_URL = "https://dl.google.com/android/repository/repository2-3.xml"
+ANDROID_STUDIO_PAGE_URL = "https://developer.android.com/studio"
+FALLBACK_CMDLINE_BUILDS = ("15859902", "13114758", "11076708")
 
 
 def download_file(url: str, dest: Path, label: str) -> None:
@@ -277,6 +275,37 @@ def accept_android_sdk_licenses(sdk_root: Path, env: dict[str, str]) -> None:
         )
 
 
+def resolve_cmdline_tools_urls() -> list[str]:
+    """Dynamically discovers the latest Android Command-Line Tools URLs from Google."""
+    os_tag = "win" if IS_WINDOWS else "linux"
+    pattern = re.compile(rf"commandlinetools-{os_tag}-(\d+)_latest\.zip")
+    discovered_builds: list[int] = []
+
+    for source_url in (ANDROID_REPO_XML_URL, ANDROID_STUDIO_PAGE_URL):
+        try:
+            req = urllib.request.Request(
+                source_url, headers={"User-Agent": "RelayPulse-Builder/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                body = resp.read().decode("utf-8", errors="ignore")
+            for match in pattern.findall(body):
+                discovered_builds.append(int(match))
+            if discovered_builds:
+                break
+        except Exception:
+            continue
+
+    ordered_builds: list[str] = [str(b) for b in sorted(set(discovered_builds), reverse=True)]
+    for fb in FALLBACK_CMDLINE_BUILDS:
+        if fb not in ordered_builds:
+            ordered_builds.append(fb)
+
+    return [
+        f"https://dl.google.com/android/repository/commandlinetools-{os_tag}-{build}_latest.zip"
+        for build in ordered_builds
+    ]
+
+
 def ensure_android_sdk(env: dict[str, str]) -> Path:
     existing = find_existing_android_sdk()
     if existing:
@@ -286,8 +315,20 @@ def ensure_android_sdk(env: dict[str, str]) -> Path:
 
     sdk_root = TOOLS_DIR / "android-sdk"
     zip_path = TOOLS_DIR / "cmdline-tools.zip"
-    url = CMDLINE_TOOLS_WIN_URL if IS_WINDOWS else CMDLINE_TOOLS_LINUX_URL
-    download_file(url, zip_path, "Android SDK Command-Line Tools")
+
+    urls = resolve_cmdline_tools_urls()
+    last_err: Optional[Exception] = None
+    for url in urls:
+        try:
+            download_file(url, zip_path, "Android SDK Command-Line Tools")
+            last_err = None
+            break
+        except Exception as exc:
+            print(f"[WARN] Could not download {url}: {exc}")
+            last_err = exc
+
+    if last_err is not None or not zip_path.is_file():
+        raise RuntimeError(f"Unable to download Android SDK Command-Line Tools: {last_err}")
 
     temp_extract = TOOLS_DIR / "_cmdline_tmp"
     if temp_extract.exists():
@@ -295,11 +336,21 @@ def ensure_android_sdk(env: dict[str, str]) -> Path:
     extract_zip(zip_path, temp_extract)
     zip_path.unlink(missing_ok=True)
 
+    # Locate the extracted folder containing bin/sdkmanager(.bat)
+    sdkmanager_name = "sdkmanager.bat" if IS_WINDOWS else "sdkmanager"
+    extracted_root: Optional[Path] = None
+    for candidate in temp_extract.rglob(sdkmanager_name):
+        extracted_root = candidate.parent.parent
+        break
+
+    if extracted_root is None:
+        raise RuntimeError(f"Could not find {sdkmanager_name} inside extracted command-line tools.")
+
     latest_dir = sdk_root / "cmdline-tools" / "latest"
     if latest_dir.exists():
         shutil.rmtree(latest_dir)
     latest_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(temp_extract / "cmdline-tools"), str(latest_dir))
+    shutil.move(str(extracted_root), str(latest_dir))
     shutil.rmtree(temp_extract, ignore_errors=True)
 
     if not IS_WINDOWS:
