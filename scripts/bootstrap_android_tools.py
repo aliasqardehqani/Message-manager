@@ -289,35 +289,66 @@ def accept_android_sdk_licenses(sdk_root: Path, env: dict[str, str]) -> None:
         )
 
 
+
 def resolve_cmdline_tools_urls() -> list[str]:
-    """Dynamically discovers the latest Android Command-Line Tools URLs from Google."""
+    """Resolve Android SDK tools URLs using Google's download redirector."""
+
     os_tag = "win" if IS_WINDOWS else "linux"
-    pattern = re.compile(rf"commandlinetools-{os_tag}-(\d+)(?:_latest)?\.zip")
+    pattern = re.compile(
+        rf"commandlinetools-{os_tag}-(\d+)(?:_latest)?\.zip"
+    )
+
     discovered_builds: list[int] = []
 
-    for source_url in (ANDROID_REPO_XML_URL, ANDROID_STUDIO_PAGE_URL):
+    for source_url in (
+        ANDROID_REPO_XML_URL,
+        ANDROID_STUDIO_PAGE_URL,
+    ):
         try:
             req = urllib.request.Request(
-                source_url, headers={"User-Agent": "RelayPulse-Builder/1.0"}
+                source_url,
+                headers={"User-Agent": "RelayPulse-Builder/1.0"},
             )
+
             with urllib.request.urlopen(req, timeout=20) as resp:
                 body = resp.read().decode("utf-8", errors="ignore")
-            for match in pattern.findall(body):
-                discovered_builds.append(int(match))
+
+            discovered_builds.extend(
+                int(match)
+                for match in pattern.findall(body)
+            )
+
             if discovered_builds:
                 break
-        except Exception:
-            continue
 
-    ordered_builds: list[str] = [str(b) for b in sorted(set(discovered_builds), reverse=True)]
-    for fb in FALLBACK_CMDLINE_BUILDS:
-        if fb not in ordered_builds:
-            ordered_builds.append(fb)
+        except Exception as exc:
+            print(f"[WARN] Could not inspect {source_url}: {exc}")
 
-    return [
-        f"https://dl.google.com/android/repository/commandlinetools-{os_tag}-{build}_latest.zip"
-        for build in ordered_builds
-    ]
+    builds = sorted(set(discovered_builds), reverse=True)
+
+    for fallback in FALLBACK_CMDLINE_BUILDS:
+        if int(fallback) not in builds:
+            builds.append(int(fallback))
+
+    urls = []
+
+    for build in builds:
+        filename = (
+            f"commandlinetools-{os_tag}-{build}_latest.zip"
+        )
+
+        # Google's download redirector (tested successfully)
+        urls.append(
+            f"https://redirector.gvt1.com/edgedl/android/"
+            f"repository/{filename}"
+        )
+
+        # Original Google download endpoint as secondary fallback
+        urls.append(
+            f"https://dl.google.com/android/repository/{filename}"
+        )
+
+    return urls
 
 
 def ensure_android_sdk(env: dict[str, str]) -> Path:
@@ -349,10 +380,9 @@ def ensure_android_sdk(env: dict[str, str]) -> Path:
 
         if last_err is not None or not zip_path.is_file():
             raise RuntimeError(
-                "dl.google.com returned HTTP 404/403 (often caused by regional geo-restrictions). "
-                "Turn on a VPN/proxy (or set HTTPS_PROXY) and re-run, OR drop a downloaded "
-                "commandlinetools-win-*.zip into .tools\\, OR download the pre-built APK directly "
-                "from Google AI Studio."
+                "Could not download Android SDK Command-Line Tools. "
+                "Check network connectivity, proxy settings, and download URLs. "
+                "You can also place commandlinetools-win-*.zip inside .tools/"
             )
 
     temp_extract = TOOLS_DIR / "_cmdline_tmp"
